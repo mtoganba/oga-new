@@ -1,5 +1,7 @@
 import { taskHeading, TaskIcon, taskText } from "../audit/NextStep";
 import {current, nextTask, stateLabels, type AuditDoc} from "../audit/domain";
+import { appealFormPath } from "../audit/appeals";
+import { appealWords } from "../audit/appealWords";
 import { Fragment } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Banner, ComplaintStatusTag, Empty, Status, Tag, type ComplaintStage } from "../components/common";
@@ -63,6 +65,7 @@ export function Registry() {
     .sort(byStart);
 
   const objections = cases.flatMap(c=>c.documents.map(doc=>({c,doc,a:current(doc as AuditDoc,"appeal")})))
+    .filter(({a,doc})=>a&&!a.complaintId&&!complaints?.drafts.some(x=>x.documentId===doc.id))
     .filter(({a,c,doc})=>a&&(filters.year==="all"||a.at.startsWith(filters.year))
       &&(filters.status==="all"||filters.status===({delivered:"filed",partial:"filed",registered:"filed",draft:"draft",signed:"draft",sent:"reviewing",accepted:"finalReceived",returned:"draft",closed:"finalReceived"})[a.stage])
       &&(!q||(c.title+" "+c.number+" "+doc.number+" возражения").toLowerCase().includes(q)));
@@ -70,7 +73,7 @@ export function Registry() {
   const rows: ComplaintRow[] = [
     ...(complaints?.drafts ?? []).map((draft): ComplaintRow => ({
       id: draft.id, target: draft.target, at: draft.updatedAt, year: year(draft.updatedAt), status: "draft",
-      title: k.draftTitle, href: `/checks/${draft.target.caseId}/complaint/${draft.target.documentId}`, documents: [],
+      title: appealWords(k, lang, draft.target.kind).draftTitle, href: appealFormPath(draft.target.kind, draft.target.caseId, draft.target.documentId), documents: [],
     })),
     ...(complaints?.submitted ?? []).map((complaint): ComplaintRow => ({
       id: complaint.id, target: complaint.target, number: complaint.number, at: complaint.submittedAt,
@@ -144,7 +147,7 @@ export function Registry() {
       <section className="panel registry">
         <div className="panel-heading">
           <div className="inline">
-            <h2>{appeals ? "Возражения и жалобы" : t.registry}</h2>
+            <h2>{appeals ? k.registry : t.registry}</h2>
             <span className="counter">{appeals ? shown.length+objections.length : filtered.length}</span>
           </div>
         </div>

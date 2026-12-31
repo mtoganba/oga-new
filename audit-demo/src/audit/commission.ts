@@ -1,7 +1,7 @@
 /** Учебные обращения, поступившие от рабочего органа. Существующие возражения по отчётам
  * остаются в деле аудита. Реальных запросов к АК и к сервису подписания здесь нет. */
-import type { AuditCase, AuditDoc, State } from './domain';
-import type { Attachment, Reply } from '../types';
+import { deliver, type AuditCase, type AuditDoc, type State } from './domain.ts';
+import type { Attachment, ComplaintLang, Reply, SubmittedComplaint } from '../types';
 
 const daysOff = new Set<string>([
   "2024-01-01",
@@ -93,6 +93,7 @@ export function dueOn(start: string, count = 2) {
     d.setUTCDate(d.getUTCDate()+1);
   }
 }
+export const nextDay = (day: string) => new Date(Date.parse(day)+86400000).toISOString().slice(0,10);
 function saveFile(s: State, f: File): Attachment {
   const id = crypto.randomUUID();
   (s.files ??= {})[id] = f;
@@ -104,13 +105,69 @@ function append(s: State,c: AuditCase,at: string,day: string,kind: string,title:
     id:c.id+'-'+kind,sourceId:kind,kind,title,number:c.number+'/'+(c.documents.length+1),
     version:1,receivedAt:at,sentAt:at,issuedOn:day,body,detail:body,basis:'Рабочий орган Апелляционной комиссии',
     history:{},points:[],receipt:null,replies:[],
-    action:final?null:{type:'reply',allowRefusal:false,options:[],pending:true,deadline:dueOn(day,request?5:2)},
+    action:final?null:{type:'reply',allowRefusal:false,options:[],pending:true,
+      // По обращениям из кабинета срок начинается на следующий день, как в постановке
+      deadline:dueOn(c.complaintId?nextDay(day):day,request?5:2)},
   };
-  if(request)d.attachments=[saveFile(s,new File(['\uFEFFУчебный перечень к запросу № '+d.number+'\n1. Реквизиты акта приёмки.\n2. Дата и объём поставки.'], 'Перечень сведений.txt',{type:'text/plain;charset=utf-8'}))];
+  if(request&&!c.complaintId)d.attachments=[saveFile(s,new File(['\uFEFFУчебный перечень к запросу № '+d.number+'\n1. Реквизиты акта приёмки.\n2. Дата и объём поставки.'], 'Перечень сведений.txt',{type:'text/plain;charset=utf-8'}))];
   c.documents.push(d);
   s.feed.unshift({id:crypto.randomUUID(),title:'Поступил документ',message:c.number+' · '+title,sender:c.issuer,
     target_url:'/checks/'+c.id+'?document='+d.id,created_at:at,is_read:false,event_type:'document'});
   return d;
+}
+
+// Учебное рассмотрение возражений и жалоб, поданных из кабинета. Тексты — на языке обращения.
+const reviewTexts: Record<ComplaintLang, Record<'objection'|'complaint', {request:string;draft:string;final:string}>> = {
+  ru:{
+    objection:{request:'Для рассмотрения возражения просим представить пояснения и подтверждающие документы. Нарушения, по которым поступило возражение:',
+      draft:'Апелляционная комиссия предварительно изучила доводы возражения и материалы аудита. Замечания к проекту решения можно направить с подтверждающими документами в указанный срок.',
+      final:'Апелляционная комиссия завершила рассмотрение возражения. Настоящий документ является окончательным ответом по возражению.'},
+    complaint:{request:'Для рассмотрения жалобы просим представить пояснения и подтверждающие документы по следующим пунктам:',
+      draft:'Апелляционная комиссия предварительно изучила доводы жалобы и материалы аудита. Замечания к проекту решения можно направить с подтверждающими документами в указанный срок.',
+      final:'Апелляционная комиссия завершила рассмотрение жалобы. Настоящий документ является окончательным ответом по жалобе.'}},
+  kk:{
+    objection:{request:'Қарсылықты қарау үшін түсініктемелер мен растайтын құжаттарды ұсынуыңызды сұраймыз. Қарсылық келіп түскен бұзушылықтар:',
+      draft:'Апелляциялық комиссия қарсылықтың уәждерін және аудит материалдарын алдын ала зерделеді. Шешім жобасына ескертулерді растайтын құжаттармен бірге көрсетілген мерзімде жолдауға болады.',
+      final:'Апелляциялық комиссия қарсылықты қарауды аяқтады. Осы құжат қарсылық бойынша түпкілікті жауап болып табылады.'},
+    complaint:{request:'Шағымды қарау үшін мына тармақтар бойынша түсініктемелер мен растайтын құжаттарды ұсынуыңызды сұраймыз:',
+      draft:'Апелляциялық комиссия шағымның уәждерін және аудит материалдарын алдын ала зерделеді. Шешім жобасына ескертулерді растайтын құжаттармен бірге көрсетілген мерзімде жолдауға болады.',
+      final:'Апелляциялық комиссия шағымды қарауды аяқтады. Осы құжат шағым бойынша түпкілікті жауап болып табылады.'}},
+};
+const textsOf = (a: SubmittedComplaint) => reviewTexts[a.lang][a.target.kind==='report'?'objection':'complaint'];
+/** Строка запроса по каждому оспоренному пункту и нарушению, в порядке обращения (таблица 19 постановки). */
+export function requestRows(a: SubmittedComplaint) {
+  return a.grounds.map(({point:p}, i) => {
+    if(!p)return '';
+    const kk=a.lang==='kk';
+    const label=p.kind==='violation'?(kk?`№ ${p.number} бұзушылық, есептің ${p.section}-тармағы`:`Нарушение № ${p.number}, пункт ${p.section} отчёта`):
+      p.kind==='report-point'?(kk?`Есептің ${p.number}-тармағы`:`Пункт ${p.number} отчёта`):kk?`Нұсқаманың ${p.number}-тармағы`:`Пункт ${p.number} предписания`;
+    return `${i+1}. ${label}. ${p.title}${p.detail?'. '+p.detail:''}`;
+  });
+}
+export function openReview(s: State, a: SubmittedComplaint, at: string, day: string) {
+  const c:AuditCase={
+    id:'review-'+a.id,complaintId:a.id,applicant:true,number:a.number,
+    title:a.target.kind==='report'?'Возражение на аудиторский отчёт':'Жалоба на предписание',
+    issuer:'Апелляционная комиссия',source:'objections',start:day,end:a.dueOn,status:'active',category:null,
+    documents:[],parties:[],issues:[],cross:false,
+  };
+  s.cases.push(c);
+  append(s,c,at,day,'commission-request','Запрос Апелляционной комиссии',[textsOf(a).request,...requestRows(a)].join('\n'));
+  return c;
+}
+export function closeReview(s: State, c: AuditCase, at: string, day: string) {
+  const a=s.appeals?.submitted.find(x=>x.id===c.complaintId);
+  append(s,c,at,day,'final-answer','Окончательный ответ',a?textsOf(a).final:
+    'Замечания рассмотрены. Сведения о приёмке оборудования учтены при принятии решения.');
+  c.status='closed';c.end=day;
+  if(!a)return;
+  a.status='finalReceived';
+  const audit=s.cases.find(x=>x.id===a.target.caseId);
+  const linked=audit?.documents.flatMap(d=>d.history.appeal??[]).find(x=>x.complaintId===a.id);
+  if(linked){linked.stage='accepted';linked.reviewedAt=at}
+  // Решение по возражениям поступает и в дело аудита, как раньше
+  const result=a.target.kind==='report'?audit?.documents.find(d=>d.hidden&&d.kind==='result'):undefined;
+  if(audit&&result)deliver(s,audit,result,at);
 }
 
 export function provision(s: State, at: string, day: string){
@@ -177,10 +234,10 @@ export function answerCommission(s:State,id:string,input:CommissionAnswer,at:str
   d.replies.push(reply);
   if(c.applicant&&!execution){
     if(d.kind==='commission-request'){
-      append(s,c,at,day,'draft-decision','Проект решения','Предлагается учесть пояснения по дате поставки. При наличии замечаний направьте их в установленный срок.');
+      const own=s.appeals?.submitted.find(a=>a.id===c.complaintId);
+      append(s,c,at,day,'draft-decision','Проект решения',own?textsOf(own).draft:'Предлагается учесть пояснения по дате поставки. При наличии замечаний направьте их в установленный срок.');
     }else{
-      append(s,c,at,day,'final-answer','Окончательный ответ','Замечания рассмотрены. Сведения о приёмке оборудования учтены при принятии решения.');
-      c.status='closed';c.end=day;
+      closeReview(s,c,at,day);
     }
   }
   return {id:reply.id};

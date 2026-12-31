@@ -1,5 +1,7 @@
 import {StepStatus,TaskButton} from './NextStep';
 import {useState} from 'react';
+import {Navigate,useNavigate} from 'react-router-dom';
+import {appealFormPath} from './appeals';
 import {Dialog, DialogHeader} from '../components/Dialog';
 import {findDocument, useCabinet} from '../context';
 import type {CabinetDocument,Inspection} from '../types';
@@ -48,10 +50,14 @@ export function AuditDialog({id,onClose,taskKey}:{id:string;onClose:()=>void;tas
   if(!found||found.latest)return null;
   const d=found.d as AuditDoc,c=found.c as AuditCase;
   const key=taskKey??(d.kind==='conclusion'?'measures':current(d,'appeal')?'appeal':'reply');
+  // Возражение заполняется и рассматривается на своих страницах. Прежние подписанные возражения остаются в этом окне.
+  const appeal=current(d,'appeal');
+  if(key==='appeal'&&appeal?.complaintId)return <Navigate to={'/complaints/'+appeal.complaintId}/>;
+  if(key==='appeal'&&appeal?.stage==='draft')return <Navigate to={appealFormPath(d.kind,c.id,d.id)}/>;
   return <Work key={id+key+(current(d,key)?.id??'')+(current(d,key)?.stage??'')} d={d} c={c} name={key} onClose={onClose}/>;
 }
 function Work({c,d,name,onClose}:{c:AuditCase;d:AuditDoc;name:string;onClose:()=>void}){
-  const {refresh,open,notify}=useCabinet();
+  const {refresh,open,notify}=useCabinet(),navigate=useNavigate();
   const a=current(d,name), prior=d.history[name]??[], point=d.points.find(p=>p.id===name);
   const decide=d.action?.type==='decision'&&name==='reply', appeal=name==='appeal', measures=name==='measures';
   const direct=name==='respond'&&c.source==='sva'&&d.kind==='prescription';
@@ -71,6 +77,7 @@ function Work({c,d,name,onClose}:{c:AuditCase;d:AuditDoc;name:string;onClose:()=
       notify(what==='reopen'?'Создана новая редакция ответа':what==='review'?'Получен результат рассмотрения':what==='draft'?'Черновик сохранён':
         what==='sign'?decide&&p.choice==='object'&&d.kind==='report'?'Создан проект возражений':'Документ подписан в учебном режиме':appeal?'Возражения направлены в АК':'Отправлено аудитору');
       if(what==='draft'||(direct&&what==='send')||(decide&&what==='sign'&&p.choice==='sign'))onClose();
+      if(decide&&what==='sign'&&p.choice==='object'&&d.kind==='report'){onClose();navigate(appealFormPath(d.kind,c.id,d.id))}
     }catch(e){setError((e as Error).message)}finally{setBusy(false)}
   };
   return <Dialog className="audit-dialog" onClose={onClose}>

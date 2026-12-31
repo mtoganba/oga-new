@@ -4,7 +4,8 @@ import { useCabinet } from '../context';
 import { Icon } from '../icons';
 import type { Lang } from '../i18n';
 import type { Located } from '../types';
-import { current, missingBasis, nextTask, openPoints, requestTimeout, type AuditDoc, type AuditCase, type NextTask } from './domain';
+import { appealFormPath } from './appeals';
+import { objectionExpired, current, missingBasis, nextTask, openPoints, requestTimeout, type AuditDoc, type AuditCase, type NextTask } from './domain';
 
 type Copy = Record<NextTask, [string,string]>;
 const ru:Copy = {
@@ -63,6 +64,7 @@ export function TaskButton({item,task,onClose}:{item:Located;task:NextTask;onClo
   if(task==='points'||task==='revisePoints')return (
     <Link className={className} to={'/checks/'+c.id+'?tab=execution'} onClick={onClose}>{label}<Icon name="arrow" size={15}/></Link>
   );
+  if(task==='appealDraft')return <Link className={className} to={appealFormPath(d.kind,c.id,d.id)} onClick={onClose}>{label}<Icon name="arrow" size={15}/></Link>;
   return <button type="button" className={className} onClick={()=>open(task==='recommendation'||task==='reviseRecommendation'?
     {kind:'execution',id:d.id}:task==='commission'?
     {kind:'reviewRespond',id:d.id}:{kind:'response',id:d.id,taskKey:task==='svaDraft'?'respond':undefined})}>
@@ -88,6 +90,8 @@ export function StepStatus({item}:{item:Located}){
   let tone=d.receipt?'done':'waiting';
   if(requestTimeout(c,d)){
     tone='waiting';label=text('Срок истёк','Мерзімі өтті');
+  }else if(appeal?.stage==='draft'&&objectionExpired(d)){
+    tone='waiting';label=text('Срок подачи возражения истёк','Қарсылық беру мерзімі аяқталды');
   }else if(appeal){
     tone=appeal.stage==='sent'?'review':'done';
     label=appeal.stage==='sent'?text('На рассмотрении в АК','Комиссия қарауында'):text('Возражения рассмотрены','Қарсылықтар қаралды');

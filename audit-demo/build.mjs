@@ -23,6 +23,9 @@ await writeFile(path.join(work,'public/execution.docx'),zipSync({
 }));
 // The stand imports a local demo adapter. Do not proxy requests or use production environment files.
 await writeFile(path.join(work,'vite.config.ts'), 'import react from "@vitejs/plugin-react"; export default {plugins:[react()],envPrefix:"OGA_STAND_"};\n');
+// Модели стенда импортируют друг друга с расширением .ts, чтобы тесты запускались без сборки.
+const tsconfig=path.join(work,'tsconfig.app.json');
+await writeFile(tsconfig,(await readFile(tsconfig,'utf8')).replace('"noEmit": true,','"noEmit": true,\n    "allowImportingTsExtensions": true,'));
 const run=(bin,args,cwd=work)=>execFileSync(process.execPath,[bin,...args],{cwd,stdio:'inherit'});
 run(path.join(here,'node_modules/typescript/bin/tsc'),['-b']);
 run(path.join(here,'node_modules/vite/bin/vite.js'),['build']);

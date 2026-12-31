@@ -107,7 +107,7 @@ export function DocLine({ item, showCase = false, badges, metadataAction }:
           <span>{dateText(d.issuedOn ?? d.sentAt, lang)}</span>
           {versioned && <span>{t.version(d.version)}</span>}
           {action && d.receipt && <span className="receipt-date">{t.acknowledged} {dateText(d.receipt.at,lang)}</span>}
-          {appeal && <span>{lang==="kk"?"Есепке қарсылықтармен қол қойылды":"Отчёт подписан с возражениями"}</span>}
+          {appeal && current(d as AuditDoc)?.choice==='object' && <span>{lang==="kk"?"Есепке қарсылықтармен қол қойылды":"Отчёт подписан с возражениями"}</span>}
           {metadataAction}
         </div>
         {showCase && <Link className="case-ref" to={"/checks/" + c.id}>{c.number} · {c.title}</Link>}

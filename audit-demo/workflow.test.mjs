@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {acknowledge,seed,blank,lookup,current,dispatch,recordParty,today,upgradeAudits,requestTimeout,nextTask,openPoints} from "./src/audit/domain.ts";
 import {provision,answerCommission,dueOn,provisionRecommendation,reviewRecommendation} from "./src/audit/commission.ts";
+import {appealDeadline,appealInfo,saveAppealDraft,submitAppeal,advanceAppeal} from "./src/audit/appeals.ts";
 const file=new File(["test"],"file.pdf",{type:"application/pdf"});
 function scenario(id="vga-38"){
  const s=seed(), c=s.cases.find(x=>x.id===id);
@@ -260,4 +261,62 @@ test('Рекомендация ДАВГА не меняет дела аудит�
   assert.equal(nextTask(c,second),undefined);reviewRecommendation(s,second.id,at,day);
   assert.equal(second.executedOn,day);assert.equal(c.status,'closed');assert.equal(nextTask(c,second),undefined);
   assert.throws(()=>answerCommission(s,second.id,{...form,requestId:'repeat'},at,day));
+});
+
+// Возражения на отчёт и жалобы на предписание, поданные из кабинета
+const form=(points,part={})=>({id:'a1',revision:0,lang:'ru',place:'г. Астана',postalAddress:'г. Астана, ул. Учебная, 1',leader:'А. Сәрсенов',
+  leaderPosition:'Руководитель',other:'',grounds:points.map((pointId,i)=>({id:'g'+i,pointId,circumstances:'Довод '+i,keep:[]})),...part});
+const pack=points=>new Map(points.map((_,i)=>['g'+i,[new File(['x'],'file-'+i+'.pdf')]]));
+test('Сроки: 10 рабочих дней со дня после поступления отчёта, 6 месяцев со дня ознакомления с предписанием',()=>{
+  const {c,doc}=scenario(),r=doc('report'),p=doc('prescription');
+  r.receivedAt='2026-12-24T06:00:00Z';assert.equal(appealDeadline(c,r),'2027-01-12');
+  assert.equal(appealInfo(c,r,'2027-01-12','ru').available,true);assert.equal(appealInfo(c,r,'2027-01-13','ru').available,false);
+  assert.equal(appealInfo(c,p,day,'ru').available,false);
+  p.receipt={at:'2026-08-31T06:00:00Z',actor:'А'};assert.equal(appealDeadline(c,p),'2027-02-28');
+  assert.equal(appealInfo(c,p,'2027-02-28','ru').available,true);assert.equal(appealInfo(c,p,'2027-03-01','ru').available,false);
+  const sva=scenario('sva-37');assert.equal(appealInfo(sva.c,sva.doc('prescription'),day,'ru'),null);
+  assert.equal(appealInfo(sva.c,sva.doc('report'),day,'ru').points.filter(x=>x.kind==='report-point').length,9);
+});
+test('Возражение: черновик, обязательные поля, ознакомление, повтор пакета, второе возражение',()=>{
+  const {s,c,doc}=scenario(),r=doc('report'),points=['violation:2','report-item:12'];r.receivedAt=at;
+  const saved=saveAppealDraft(s,r.id,form(points,{leader:''}),pack(points),at,day);
+  assert.equal(saved.grounds[1].files[0].filename,'file-1.pdf');assert.equal(r.receipt,null);
+  const keep=saved.grounds.map(g=>({id:g.id,pointId:g.pointId,circumstances:g.circumstances,keep:g.files.map(f=>f.id)}));
+  const send=(part={},date=day)=>submitAppeal(s,r.id,form(points,{revision:1,grounds:keep,...part}),new Map(),at,date);
+  assert.throws(()=>send({leader:' '}),/ФИО/);assert.throws(()=>send({place:''}),/место/);assert.throws(()=>send({leaderPosition:''}),/должность/);
+  assert.throws(()=>send({grounds:[{...keep[0],keep:[]}]}),/Приложите/);
+  assert.throws(()=>send({grounds:[keep[0],{...keep[1],pointId:'violation:2'}]}),/Выберите/);
+  assert.throws(()=>send({revision:0}),/другой вкладке/);assert.throws(()=>send({},'2027-06-01'),/истёк/);
+  const a=send();assert.equal(send(),a);
+  assert.equal(s.appeals.submitted.length,1);assert.equal(s.appeals.drafts.length,0);assert.ok(r.receipt);
+  assert.equal(a.postalAddress,'г. Астана');assert.equal(a.grounds[0].point.section,'11');
+  const second=submitAppeal(s,r.id,form(['report-item:1'],{id:'a2'}),pack(['x']),at,day);assert.notEqual(second.number,a.number);
+  // Подпись отчёта после подачи: только с возражениями, без нового проекта
+  assert.throws(()=>dispatch(s,r.id,'reply','sign',{...blank(),choice:'sign'}),/уже подано/);
+  dispatch(s,r.id,'reply','sign',{...blank(),choice:'object',text:'Довод'});
+  assert.equal(current(r,'appeal').complaintId,'a2');assert.equal(nextTask(c,r),undefined);
+});
+test('Рассмотрение: строка запроса на каждый пункт, срок 20 рабочих дней, решение поступает в дело',()=>{
+  const {s,doc,ack,act}=scenario(),r=doc('report');r.receivedAt=at;ack(r);
+  act(r,'reply','sign',{choice:'object',text:'Довод'});
+  const points=['report-item:11','violation:1'],a=submitAppeal(s,r.id,form(points),pack(points),at,day);
+  assert.equal(current(r,'appeal').stage,'sent');
+  advanceAppeal(s,a.id,at,day);assert.equal(a.status,'reviewing');assert.equal(a.dueOn,dueOn('2027-01-01',20));
+  assert.throws(()=>advanceAppeal(s,a.id,at,day));
+  const c=s.cases.find(c=>c.complaintId===a.id);
+  assert.equal(c.documents[0].body.split('\n').length,3);assert.match(c.documents[0].body,/2\. Нарушение № 1, пункт 11 отчёта\. Расхождение/);
+  answerCommission(s,c.documents[0].id,answer,at,day);
+  assert.equal(c.documents[1].action.deadline,'2027-01-06');assert.throws(()=>advanceAppeal(s,a.id,at,'2027-01-06'));
+  advanceAppeal(s,a.id,at,'2027-01-08');
+  assert.equal(a.status,'finalReceived');assert.equal(current(r,'appeal').stage,'accepted');assert.ok(doc('result'));
+});
+test('Жалоба: только после ознакомления, адрес обязателен, пункты своего предписания, связанный отчёт',()=>{
+  const {s,doc,ack}=scenario(),p=doc('prescription'),points=[p.points[1].id];
+  assert.throws(()=>submitAppeal(s,p.id,form(points),pack(points),at,day),/недоступна/);ack(p);
+  const today=dueOn(new Date().toISOString().slice(0,10),1);
+  assert.throws(()=>submitAppeal(s,p.id,form(points,{postalAddress:''}),pack(points),at,today),/адрес/);
+  assert.throws(()=>submitAppeal(s,p.id,form(['violation:1']),pack(points),at,today),/пункт/);
+  const a=submitAppeal(s,p.id,form(points,{lang:'kk',other:'Дополнение'}),pack(points),at,today);
+  assert.equal(a.target.relatedAct.number,doc('report').number);assert.equal(a.grounds[0].point.number,'2');assert.match(a.grounds[0].point.title,/ресімдеу/);
+  assert.match(a.number,/^Ж-/);
 });
