@@ -23,9 +23,39 @@ await writeFile(path.join(work,'public/execution.docx'),zipSync({
 }));
 // The stand imports a local demo adapter. Do not proxy requests or use production environment files.
 await writeFile(path.join(work,'vite.config.ts'), 'import react from "@vitejs/plugin-react"; export default {plugins:[react()],envPrefix:"OGA_STAND_"};\n');
+// Модели стенда импортируют друг друга с расширением .ts, чтобы тесты запускались без сборки.
+const tsconfig=path.join(work,'tsconfig.app.json');
+await writeFile(tsconfig,(await readFile(tsconfig,'utf8')).replace('"noEmit": true,','"noEmit": true,\n    "allowImportingTsExtensions": true,'));
+// GitHub Pages отдаёт сайт из подпапки и не знает адресов приложения: пути относительные, раздел хранится после #.
+const pages=process.argv.includes('--pages');
+if(pages){
+  const edit=async(file,...pairs)=>{
+    const f=path.join(work,file);
+    let text=await readFile(f,'utf8');
+    for(const [from,to] of pairs){
+      if(!text.includes(from))throw Error(file+': не найдено '+from);
+      text=text.replaceAll(from,to);
+    }
+    await writeFile(f,text);
+  };
+  await edit('vite.config.ts',['{plugins','{base:"./",plugins']);
+  await edit('index.html',['<head>','<head>\n  <meta name="robots" content="noindex, nofollow">']);
+  await edit('src/main.tsx',['BrowserRouter','HashRouter']);
+  await edit('src/components/Shell.tsx',['"/saq-logo.png"','"./saq-logo.png"']);
+  await edit('src/audit/print.ts',["'/LiberationSerif","'./LiberationSerif"]);
+  await edit('src/audit/store.ts',["'/execution.docx'","'./execution.docx'"],
+    ["location.assign('/checks')","location.hash='/checks';location.reload()"],["redirectTo:'/checks'","redirectTo:'#/checks'"]);
+}
 const run=(bin,args,cwd=work)=>execFileSync(process.execPath,[bin,...args],{cwd,stdio:'inherit'});
 run(path.join(here,'node_modules/typescript/bin/tsc'),['-b']);
 run(path.join(here,'node_modules/vite/bin/vite.js'),['build']);
+if(pages){
+  const out=path.join(root,'var/pages');
+  await rm(out,{recursive:true,force:true});
+  await cp(path.join(work,'dist'),out,{recursive:true});
+  await writeFile(path.join(out,'.nojekyll'),'');
+  process.exit(0);
+}
 const site=path.join(root,'dist');
 // Keep the December personal stand available at /legacy/ without touching its data.
 run(path.join(root,'scripts/build.mjs'),[],root);

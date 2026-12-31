@@ -6,7 +6,9 @@ import { AuditExecution } from "../audit/Actions";
 import { Timeline, ThirdParties, Outgoing } from "../audit/Sections";
 import { current, nextTask, type AuditDoc } from "../audit/domain";
 import { executionDocuments, isComplaintCase, useCabinet } from "../context";
-import { pendingCount, periodText } from "../format";
+import { appealFormPath } from "../audit/appeals";
+import { appealWords, expiredText } from "../audit/appealWords";
+import { localDay, pendingCount, periodText } from "../format";
 import { Icon } from "../icons";
 import type { CabinetDocument, Inspection } from "../types";
 import { ComplaintCard, RegisteredAppealCard } from "./ComplaintCard";
@@ -39,7 +41,7 @@ export function CaseDetail() {
   const report=docs.some(d=>d.kind==='report');
   const tabs=[
     {id:'documents',label:t.caseDocuments,count:docs.length},
-    ...(report||docs.some(d=>d.kind==='request'&&current(d as AuditDoc))?[{id:'outgoing',label:'Ответы и возражения',count:0}]:[]),
+    ...(report||docs.some(d=>(d.kind==='request'&&current(d as AuditDoc)))?[{id:'outgoing',label:'Ответы и возражения',count:0}]:[]),
     ...(execution.length?[{id:'execution',label:t.execution,count:waiting}]:[]),
     ...(report?[{id:'parties',label:'Третьи лица',count:0}]:[]),
     {id:'history',label:'История',count:0},
@@ -91,15 +93,14 @@ export function CaseDetail() {
   );
 }
 
-/** Строка документа дела: у акта и предписания профконтроля — «Направить жалобу» и метки поданных жалоб. */
+/** Строка документа дела: у отчёта — «Направить возражение», у предписания ВГА — «Направить жалобу», рядом метки поданных. */
 function CaseDocument({ c, d }: { c: Inspection; d: CabinetDocument }) {
-  const { complaints, t } = useCabinet();
-  const k = t.complaint;
+  const { complaints, t, lang } = useCabinet();
+  const k = appealWords(t.complaint, lang, d.kind);
   const versions = new Set([d.id, ...(d.previous ?? []).map((p) => p.id)]);
   const filed = (complaints?.submitted ?? []).filter(({ target }) => target.caseId === c.id && versions.has(target.documentId));
-  // Черновик по этой версии открывает сохранённую форму, даже если новая подача уже недоступна
-  const draft = complaints?.drafts.some((item) => item.target.documentId === d.id || item.documentId === d.id);
-  const canComplain = !!d.complaint?.available || !!draft;
+  // Черновик после срока открывается из реестра, вместо действия показывается дата окончания срока
+  const deadline = d.complaint?.deadline;
   return (
     <DocLine
       item={{ c, d }}
@@ -111,11 +112,11 @@ function CaseDocument({ c, d }: { c: Inspection; d: CabinetDocument }) {
           {target.documentId !== d.id && ` · ${t.version(target.version)}`}
         </Link>
       ))}
-      metadataAction={canComplain && (
-        <Link to={`/checks/${c.id}/complaint/${d.id}`} className="text-button reply-link">
+      metadataAction={d.complaint?.available ? (
+        <Link to={appealFormPath(d.kind, c.id, d.id)} className="text-button reply-link">
           <Icon name="file" size={14} />{k.action}
         </Link>
-      )}
+      ) : deadline && deadline < localDay() && <span>{expiredText(d.kind, deadline, lang)}</span>}
     />
   );
 }

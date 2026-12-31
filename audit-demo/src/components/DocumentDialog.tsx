@@ -7,6 +7,8 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import * as api from "../api";
 import { canRespond, findComplaint, findDocument, isComplaintCase, isRecommendation, needsReceipt, reviewState, useCabinet } from "../context";
+import { appealFormPath, reportText } from "../audit/appeals";
+import { appealWords } from "../audit/appealWords";
 import { localDay, stampText } from "../format";
 import { Icon } from "../icons";
 import { Dialog, DialogHeader } from "./Dialog";
@@ -71,7 +73,8 @@ export function DocumentDialog({ id, onClose }: { id: string; onClose: () => voi
     <Dialog className="document-modal" onClose={onClose}>
       <DialogHeader title={d.rework ? t.recommendation.returnLetter("") : d.title} sub={`${c.number} · № ${d.number}${isRecommendation(d) ? "" : ` · ${t.version(d.version)}`}`} onClose={onClose} />
       <div className="viewer-strip">
-        <span><Icon name="calendar" size={15} /> {t.sent(stampText(d.sentAt, lang))}</span>
+        <span><Icon name="calendar" size={15} /> {t.sent(stampText(d.sentAt, lang))}
+          {d.kind === "report" && d.receivedAt && ` · ${lang === "kk" ? "Кабинетке түсті" : "Поступил в кабинет"} ${stampText(d.receivedAt, lang)}`}</span>
         <div>
           {url && (
             <>
@@ -117,7 +120,7 @@ export function DocumentDialog({ id, onClose }: { id: string; onClose: () => voi
               <div style={{textAlign:"center"}}>№ {d.number} от {stampText(d.sentAt,lang).slice(0,10)} · {t.version(d.version)}</div>
               <p>Получатель — {data.profile.name}, БИН {data.profile.id}</p>
               <p>{c.title}</p>
-              <p>{(d as AuditDoc).detail}</p>
+              <p>{d.kind==="report"?reportText(c as AuditCase,d):(d as AuditDoc).detail}</p>
               {d.points.map((p,i)=><p key={p.id}>{i+1}. {p.text}. Срок до {(d.kind==="request"?d.action?.deadline:p.deadline)?.split("-").reverse().join(".")}.</p>)}
               <p>{(d as AuditDoc).basis}</p>
             </article>
@@ -175,6 +178,11 @@ export function DocumentDialog({ id, onClose }: { id: string; onClose: () => voi
                   {labelFor(d)}
                   {d.replies.length ? ` (${d.replies.length})` : ""}
                 </button>
+              )}
+              {d.kind === "report" && d.complaint?.available && task !== "appealDraft" && (
+                <Link className="button outline" to={appealFormPath(d.kind, c.id, d.id)} onClick={onClose}>
+                  <Icon name="file" size={16} />{appealWords(t.complaint, lang, d.kind)[d.receipt ? "action" : "acknowledge"]}
+                </Link>
               )}
               {task!=='svaDraft'&&c.source==='sva'&&d.kind==='prescription'&&(c.status!=='closed'||current(d as AuditDoc,'respond'))&&(
                 <button type="button" className="button outline" onClick={()=>open({kind:'response',id:d.id,taskKey:'respond'})}>

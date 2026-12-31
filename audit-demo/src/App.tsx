@@ -1,5 +1,6 @@
 import { ExecutionDialog, ExecutionReplyDialog } from "./components/Recommendations";
 import {taskHeading} from "./audit/NextStep";
+import { appealWords, registryWords } from "./audit/appealWords";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useMatch, useSearchParams } from "react-router-dom";
 import * as api from "./api";
@@ -43,7 +44,7 @@ rememberLang(startLang);
 export function App() {
   const [lang, setLangState] = useState<Lang>(startLang);
   const rawText = dictionaries[lang];
-  const t = { ...rawText, filterReply:taskHeading(lang), review: {
+  const t = { ...rawText, filterReply:taskHeading(lang), complaint: registryWords(rawText.complaint, lang), review: {
     ...rawText.review,
     signAndSend: lang==="ru" ? "Подписать и направить" : "Қол қою және жолдау",
     signNote: lang==="ru" ? "Учебное подписание без ЭЦП. Используйте вымышленные данные." : "ЭЦҚ-сыз оқу режимі.",
@@ -61,6 +62,7 @@ export function App() {
   const [params, setParams] = useSearchParams();
   const caseMatch = useMatch({ path: "/checks/:id", end: false });
   const complaintFormMatch = useMatch("/checks/:id/complaint/:documentId");
+  const objectionFormMatch = useMatch("/checks/:id/objection/:documentId");
   const complaintMatch = useMatch("/complaints/:complaintId");
 
   const load = useCallback(async () => {
@@ -162,7 +164,8 @@ export function App() {
       : location.pathname.startsWith("/inbox") ? t.inbox
       : location.pathname.startsWith("/profile") ? t.profile
       : complaintFormMatch ? t.complaint.formTitle
-      : complaintMatch ? t.complaint.complaint
+      : objectionFormMatch ? appealWords(t.complaint, lang, "report").formTitle
+      : complaintMatch ? appealWords(t.complaint, lang, state.complaints?.submitted.find((x) => x.id === complaintMatch.params.complaintId)?.target.kind ?? "").complaint
       : caseMatch ? state.data.cases.find((c) => c.id === caseMatch.params.id)?.number || t.checks
       : t.checks;
   const subtitle =
@@ -216,6 +219,7 @@ export function App() {
           <Route path="/checks" element={<Registry />} />
           <Route path="/checks/:id" element={<CaseDetail />} />
           <Route path="/checks/:id/complaint/:documentId" element={<ComplaintFormPage />} />
+          <Route path="/checks/:id/objection/:documentId" element={<ComplaintFormPage />} />
           <Route path="/complaints/:complaintId" element={<ComplaintCardPage />} />
           <Route path="/inbox" element={<Inbox />} />
           <Route path="/profile" element={<ProfilePage />} />

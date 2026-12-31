@@ -3,18 +3,21 @@ import {answerCommission,provision,provisionRecommendation,executionResults} fro
 import {seed,upgradeAudits,today,lookup,addLog,acknowledge,now,type State} from './domain';
 import type {Catalog,Complaints,Methods,ComplaintPayload,ComplaintDraft,SubmittedComplaint,Cabinet} from '../types';
 import {requestLang} from '../i18n';
+import {advanceAppeal,appealsOf,saveAppealDraft,signWithObjection,submitAppeal,withAppeals} from './appeals';
 
 const key='saq-oga-personal-demo-v1';
 // v1 had no incoming commission cases. Enrich saved cases in place, without resetting the database.
 function upgrade(s:State){
-  if(s.revision===3)return s;
+  if(s.revision===4)return s;
   const at=now();
-  if(s.revision!==2){
+  if(s.revision!==2&&s.revision!==3){
     upgradeAudits(s);
     provision(s,at,today(at));
   }
   provisionRecommendation(s,at,today(at));
-  s.revision=3;
+  // Прежние показы начинались 12.12.2026. Срок возражения считаем со дня обновления стенда.
+  for(const c of s.cases)if(c.status!=='closed')for(const d of c.documents)if(d.kind==='report')d.receivedAt??=at;
+  s.revision=4;
   return s;
 }
 export async function change<T>(mutate:(db:State)=>T):Promise<T>{
@@ -26,7 +29,7 @@ export async function change<T>(mutate:(db:State)=>T):Promise<T>{
   });
   return result;
 }
-export async function db():Promise<State>{const s=await get<State>(key);return s?.revision===3?s:change(s=>s)}
+export async function db():Promise<State>{const s=await get<State>(key);return s?.revision===4?s:change(s=>s)}
 export async function reset(){await set(key,upgrade(seed()));location.assign('/checks')}
 export const methods=async():Promise<Methods>=>({keycloak:false});
 export async function catalog():Promise<Catalog>{
@@ -47,10 +50,10 @@ function syncFiles(db:State){
   for (const [id,url] of urls)if(!db.files?.[id]){URL.revokeObjectURL(url);urls.delete(id)}
   for (const [id,file] of Object.entries(db.files??{}))if(!urls.has(id))urls.set(id,URL.createObjectURL(file));
 }
-export async function cabinet(_lang?:string):Promise<Cabinet>{
+export async function cabinet(lang?:string):Promise<Cabinet>{
   const s=await db();
   syncFiles(s);
-  return {profile:s.profile,cases:s.cases.map(c=>({...c,documents:c.documents.filter(d=>!d.hidden)}))};
+  return withAppeals({profile:s.profile,cases:s.cases.map(c=>({...c,documents:c.documents.filter(d=>!d.hidden)}))},s.cases,today(),(lang??requestLang())==='kk'?'kk':'ru');
 }
 export const receipt=(id:string)=>change(s=>acknowledge(s,id));
 export const notifications=async()=>({unread:(await db()).feed.filter(x=>!x.is_read).length});
@@ -66,18 +69,28 @@ export async function pdf(id:string){
   await change(s=>{const info=lookup(s,id);const prev=s.log[0];if(prev?.docId!==id||prev?.label!=='Открыта печатная форма'||Date.parse(now())-Date.parse(prev.at)>900)addLog(s,info.c,'Открыта печатная форма',info.d)});
   return url;
 }
-// В учебном профиле госсектора нет жалоб частного сектора и внешней авторизации.
 export class ApiError extends Error{status=0;code=""}
-export const complaints=async():Promise<Complaints>=>({submitted:[],drafts:[]});
-const unavailable=():never=>{throw Error('Недоступно для учебного объекта государственного сектора.')};
+export const complaints=async():Promise<Complaints>=>appealsOf(await db());
+export const refreshAppeal=(id:string)=>change(s=>{const at=now();advanceAppeal(s,id,at,today(at))});
 export const loginUrl=(_target:string)=>'/checks';
 export const logout=async()=>({redirectTo:'/checks'});
 export const attachmentUrl=(id:string)=>urls.get(id)??'#';
 export const documentAttachmentUrl=attachmentUrl;
-export const complaintOriginalUrl=(_id:string,_download?:boolean)=>'#';
 export const complaintFileUrl=attachmentUrl;
-export const saveComplaintDraft=async(_id:string,_data:ComplaintPayload,_files:Map<string,File[]>):Promise<{draft:ComplaintDraft}>=>unavailable();
-export const submitComplaint=async(_id:string,_data:ComplaintPayload,_files:Map<string,File[]>):Promise<{complaint:SubmittedComplaint}>=>unavailable();
+export const saveComplaintDraft=async(id:string,data:ComplaintPayload,files:Map<string,File[]>):Promise<{draft:ComplaintDraft}>=>{
+  const at=now();
+  const draft=await change(s=>saveAppealDraft(s,id,data,files,at,today(at)));
+  syncFiles(await db());
+  return {draft};
+};
+export const submitComplaint=async(id:string,data:ComplaintPayload,files:Map<string,File[]>):Promise<{complaint:SubmittedComplaint}>=>{
+  const at=now();
+  return {complaint:await change(s=>submitAppeal(s,id,data,files,at,today(at)))};
+};
+export const signReportWithObjection=async(id:string,data:ComplaintPayload,files:Map<string,File[]>):Promise<{complaint:SubmittedComplaint}>=>{
+  const at=now();
+  return {complaint:await change(s=>signWithObjection(s,id,data,files,at,today(at)))};
+};
 export const sendReply=async(id:string,form:FormData)=>{
   const value=(name:string)=>String(form.get(name)??'');
   const at=now();

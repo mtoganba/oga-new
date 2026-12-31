@@ -115,3 +115,19 @@
 .recommendation-case{margin:0;padding:0 20px 14px 68px;width:100%}
 .commission-task>.recommendation-case{background:#f2f7ff;box-shadow:inset 3px 0 #2867c4}
 @media(max-width:650px){.recommendation-case{padding-left:50px}}
+
+/* В печать уходит только бланк, без верхней полосы кабинета. */
+@media print{.app-shell:has(.complaint-paper){border-top:0}}
+
+/* Форма возражения внутри окна «Подписание документа». */
+.audit-dialog:has(.audit-form>div:not([hidden])>.complaint-embedded){width:min(960px,95vw)}
+.audit-form .complaint-embedded{min-width:0}
+.audit-form .complaint-embedded .complaint-fields{border:0;border-radius:0;padding:0;display:block}
+.audit-form .complaint-embedded .complaint-file-picker{display:inline-flex}
+.audit-form .complaint-embedded .complaint-attachments{justify-items:start}
+.audit-form .complaint-embedded .complaint-error{color:#b4232f}
+.audit-footer-slot{display:contents}
+@media print{
+  dialog:has(.complaint-paper) :is(.complaint-screen,.audit-footer,.audit-note){display:none}
+  .audit-dialog[open]:has(.complaint-paper),.audit-dialog:has(.complaint-paper) .audit-form{display:block;overflow:visible;padding:0}
+}

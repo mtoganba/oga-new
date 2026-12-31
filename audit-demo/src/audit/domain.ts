@@ -1,15 +1,15 @@
-import type {CabinetDocument, DocumentAction, Inspection, Profile, Receipt, FeedItem} from '../types';
+import type {CabinetDocument, Complaints, DocumentAction, Inspection, Profile, Receipt, FeedItem} from '../types';
 
 export type Line = {id:string; text:string; refused?:boolean; files:File[]; note:string; date?:string; outcome?:string};
 export type Packet = {text:string; files:File[]; rows:Line[]; choice?:string; points?:string[]};
 export type Stage = 'delivered'|'partial'|'registered'|'draft'|'signed'|'sent'|'returned'|'accepted'|'closed';
-export type Answer = Packet & {id:string; stage:Stage; version:number; at:string; signedAt?:string; sentAt?:string; reason?:string; reviewedAt?:string};
+export type Answer = Packet & {id:string; stage:Stage; version:number; at:string; signedAt?:string; sentAt?:string; reason?:string; reviewedAt?:string; complaintId?:string};
 export type Party = {id:string; name:string; bin:string; date:string; ids:string[]; files:File[];
   received?:{date:string;files:File[]}; reply?:{date:string;files:File[];text:string}};
 export type AuditDoc = CabinetDocument & {basis:string; detail:string; history:Record<string,Answer[]>; hidden?:boolean};
 export type AuditCase = Omit<Inspection,"documents"> & {documents:AuditDoc[]; cross:boolean; parties:Party[]; none?:string; issues:string[]};
 export type Event = {id:string; at:string; caseId:string; label:string; docId?:string; who:string};
-export type State = {revision?:number; files?:Record<string,File>; profile:Profile; cases:AuditCase[]; log:Event[]; feed:FeedItem[]};
+export type State = {revision?:number; files?:Record<string,File>; appeals?:Complaints; profile:Profile; cases:AuditCase[]; log:Event[]; feed:FeedItem[]};
 export const blank = ():Packet=>({text:'',files:[],rows:[]});
 export const current = (doc:AuditDoc,key='reply')=>doc.history[key]?.at(-1);
 export const now = ()=>new Date().toISOString();
@@ -82,6 +82,8 @@ function inspection(source:'vga'|'sva',mode:'start'|'main'|'cross'|'history'):Au
     if(type==='report'||type==='act')item.action=action('decision');
     if(type==='request'||type==='conclusion')item.action=action('reply');
     if(type==='prescription')item.action=action('points');
+    // Срок возражения считается с поступления. У нового показа отчёт поступает в день открытия стенда.
+    if(type==='report'&&!old)item.receivedAt=now();
     c.documents.push(item);return item;
   }
   doc('instruction',+from,cross?'Учётная карточка встречной проверки зарегистрирована в ЕР СОП.':'Подтверждено КВГА. Учётная карточка зарегистрирована в ЕР СОП.',
@@ -234,6 +236,7 @@ export function dispatch(s:State,id:string,key:string,task:'draft'|'sign'|'send'
   check(a?.id===expected,'Состояние документа изменилось. Откройте его повторно.');
   const appeal=key==='appeal', measures=key==='measures', decision=key==='reply'&&d.action?.type==='decision';
   const isPoint=d.kind==='prescription'&&d.points.some(x=>x.id===key);
+  check(!(appeal&&a?.complaintId),'Возражение рассматривается в своей карточке.');
   check((appeal&&d.kind==='report'&&current(d)?.choice==='object')||
     (measures&&basisFor(c,d)===d&&['conclusion','prescription'].includes(d.kind))||decision||isPoint||direct||
     (key==='reply'&&d.kind==='request'),'Действие недоступно для выбранного документа.');
@@ -294,6 +297,8 @@ export function dispatch(s:State,id:string,key:string,task:'draft'|'sign'|'send'
     check(!decision||task==='sign','Выберите решение.');
     files([...input.files,...input.rows.flatMap(r=>r.files)]);
     if(task!=='draft')validate(c,d,key,input);
+    const filed=decision?s.appeals?.submitted.filter(x=>x.target.documentId===d.id).at(-1):undefined;
+    check(!filed||input.choice==='object','По отчёту уже подано возражение. Выберите подписание с возражениями.');
     const version=a?.stage==='draft'?a.version:history.length+1;
     const clean:Packet={text:input.text,files:input.files,rows:input.rows,choice:input.choice,points:input.points};
     const answer:Answer={...structuredClone(clean),id:uid(),at,version,
@@ -302,8 +307,11 @@ export function dispatch(s:State,id:string,key:string,task:'draft'|'sign'|'send'
     if(a?.stage==='draft')history.pop();
     history.push(answer);
     if(decision&&input.choice==='object'&&d.kind==='report'){
-      d.history.appeal=[{...blank(),id:uid(),text:input.text,files:input.files,at,version:1,stage:'draft'}];
-      addLog(s,c,'Создан проект возражений к отчёту',d);
+      // Возражение могли подать до подписания отчёта. Тогда новый проект не нужен.
+      d.history.appeal=[filed?{...blank(),id:uid(),complaintId:filed.id,version:1,at:filed.submittedAt,signedAt:filed.submittedAt,
+        sentAt:filed.submittedAt,stage:filed.status==='finalReceived'?'accepted':'sent'}:
+        {...blank(),id:uid(),text:input.text,files:input.files,at,version:1,stage:'draft'}];
+      if(!filed)addLog(s,c,'Создан проект возражений к отчёту',d);
     }
     addLog(s,c,decision?(input.choice==='object'?'Подписано с возражениями':'Подписано без возражений'):
       name+' · '+stateLabels[answer.stage]+' · версия '+version,d);
@@ -343,6 +351,8 @@ export type NextTask =
   | 'answer' | 'requestDraft' | 'measures' | 'measuresDraft' | 'reviseMeasures' | 'sendMeasures'
   | 'points' | 'revisePoints' | 'svaDraft' | 'commission' | 'recommendation' | 'reviseRecommendation';
 
+export const objectionExpired=(d:CabinetDocument)=>!!d.complaint?.deadline&&d.complaint.deadline<today();
+
 export function openPoints(d:AuditDoc) {
   return d.points.filter(p=>{
     const a=current(d,p.id);
@@ -372,7 +382,7 @@ export function nextTask(c:Inspection, item:CabinetDocument):NextTask | undefine
     if(!a)return d.kind==='report'?'signReport':'signAct';
     if(d.kind==='report'&&a.choice==='object'){
       const appeal=current(d,'appeal');
-      if(appeal?.stage==='draft')return 'appealDraft';
+      if(appeal?.stage==='draft')return objectionExpired(d)?undefined:'appealDraft';
       if(appeal?.stage==='signed')return 'sendAppeal';
     }
   }

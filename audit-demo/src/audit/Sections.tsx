@@ -1,5 +1,9 @@
 import {StepStatus,TaskButton} from "./NextStep";
 import {useEffect,useState} from 'react';
+import {Link} from 'react-router-dom';
+import {appealFormPath} from './appeals';
+import {appealWords} from './appealWords';
+import {ComplaintStatusTag} from '../components/common';
 import {useCabinet} from '../context';
 import {Picker, Upload, Downloads, labelFor} from './Actions';
 import {db, change,reset} from './store';
@@ -19,7 +23,8 @@ export function Timeline({item}:{item:Inspection}){
   })}</section>
 }
 export function Outgoing({item}:{item:Inspection}){
-  const c=item as AuditCase,{open}=useCabinet();
+  const c=item as AuditCase,{open,complaints,t,lang}=useCabinet();
+  const filed=(complaints?.submitted??[]).filter(x=>x.target.caseId===c.id),drafts=(complaints?.drafts??[]).filter(x=>x.target.caseId===c.id);
   const report=c.documents.find(x=>x.kind==='report'), conclusion=c.documents.find(x=>x.kind==='conclusion');
   const order=c.documents.find(x=>x.kind==='prescription'&&current(x,'respond'));
   const appeal=report&&current(report,'appeal');
@@ -27,9 +32,15 @@ export function Outgoing({item}:{item:Inspection}){
   const reportTask=report&&nextTask(c,report), measuresTask=conclusion&&nextTask(c,conclusion);
   return <section className="panel"><div className="panel-heading"><h2>Ответы и возражения</h2></div>
     {report&&<div className="audit-section audit-row"><div><strong>Возражения к аудиторскому отчёту</strong>
-      <p>{appeal||reportTask?<StepStatus item={{c,d:report}}/>:current(report)?'Отчёт подписан без возражений.':'Проект будет создан при подписании отчёта с возражениями.'}</p></div>
+      <p>{appeal||reportTask?<StepStatus item={{c,d:report}}/>:current(report)?'Отчёт подписан без возражений.':filed.some(x=>x.target.kind==='report')?'Возражение подано. Подпишите отчёт с возражениями.':'Возражение можно направить от отчёта на вкладке «Документы проверки».'}</p></div>
       {reportTask?<TaskButton item={{c,d:report}} task={reportTask}/>:
         <button className="button outline" onClick={()=>open({kind:appeal?'response':'document',id:report.id})}>{appeal?'Открыть возражения':'Открыть отчёт'}</button>}</div>}
+    {filed.map(x=><div key={x.id} className="audit-section audit-row"><div><strong>{t.complaint.headings[x.target.kind]} № {x.number}</strong>
+      <p>Подано {dateText(x.submittedAt,'ru')} · документ № {x.target.number}</p></div>
+      <div className="actions"><ComplaintStatusTag status={x.status}/><Link className="button outline" to={'/complaints/'+x.id}>Открыть карточку</Link></div></div>)}
+    {drafts.map(x=><div key={x.id} className="audit-section audit-row"><div><strong>{appealWords(t.complaint,lang,x.target.kind).draftTitle}</strong>
+      <p>Сохранён {stampText(x.updatedAt,'ru')} · документ № {x.target.number}</p></div>
+      <Link className="button outline" to={appealFormPath(x.target.kind,c.id,x.documentId)}>Продолжить</Link></div>)}
     {conclusion&&<div className="audit-section audit-row"><div><strong>Ответ о принятых мерах</strong><p><StepStatus item={{c,d:conclusion}}/></p></div>
       {measuresTask?<TaskButton item={{c,d:conclusion}} task={measuresTask}/>:
         <button className="button outline" onClick={()=>open({kind:conclusion.receipt?'response':'document',id:conclusion.id})}>{conclusion.receipt?'Открыть ответ':'Ознакомиться с основанием'}</button>}</div>}
