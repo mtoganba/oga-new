@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {acknowledge,seed,blank,lookup,current,dispatch,recordParty,today,upgradeAudits,requestTimeout,nextTask,openPoints} from "./src/audit/domain.ts";
 import {provision,answerCommission,dueOn,provisionRecommendation,reviewRecommendation} from "./src/audit/commission.ts";
-import {appealDeadline,appealInfo,saveAppealDraft,submitAppeal,advanceAppeal} from "./src/audit/appeals.ts";
+import {appealDeadline,appealInfo,saveAppealDraft,signWithObjection,submitAppeal,advanceAppeal} from "./src/audit/appeals.ts";
 const file=new File(["test"],"file.pdf",{type:"application/pdf"});
 function scenario(id="vga-38"){
  const s=seed(), c=s.cases.find(x=>x.id===id);
@@ -319,4 +319,13 @@ test('Жалоба: только после ознакомления, адрес
   const a=submitAppeal(s,p.id,form(points,{lang:'kk',other:'Дополнение'}),pack(points),at,today);
   assert.equal(a.target.relatedAct.number,doc('report').number);assert.equal(a.grounds[0].point.number,'2');assert.match(a.grounds[0].point.title,/ресімдеу/);
   assert.match(a.number,/^Ж-/);
+});
+test('Окно подписания: отчёт подписан с возражениями и возражение подано одним действием',()=>{
+  const {s,c,doc,ack}=scenario(),r=doc('report'),points=['violation:1'];r.receivedAt=at;ack(r);
+  assert.throws(()=>signWithObjection(s,r.id,form(points,{leader:''}),pack(points),at,day),/ФИО/);assert.equal(current(r),undefined);
+  const a=signWithObjection(s,r.id,form(points),pack(points),at,day);
+  assert.equal(signWithObjection(s,r.id,form(points),pack(points),at,day),a);
+  assert.equal(current(r).choice,'object');assert.match(current(r).text,/ВЗ-/);assert.equal(r.history.reply.length,1);
+  assert.equal(current(r,'appeal').complaintId,a.id);assert.equal(current(r,'appeal').stage,'sent');
+  assert.equal(nextTask(c,r),undefined);assert.equal(r.action.pending,false);assert.equal(s.appeals.submitted.length,1);
 });

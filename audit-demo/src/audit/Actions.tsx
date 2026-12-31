@@ -2,6 +2,7 @@ import {StepStatus,TaskButton} from './NextStep';
 import {useState} from 'react';
 import {Navigate,useNavigate} from 'react-router-dom';
 import {appealFormPath} from './appeals';
+import {SigningObjection} from '../pages/ComplaintForm';
 import {Dialog, DialogHeader} from '../components/Dialog';
 import {findDocument, useCabinet} from '../context';
 import type {CabinetDocument,Inspection} from '../types';
@@ -57,27 +58,34 @@ export function AuditDialog({id,onClose,taskKey}:{id:string;onClose:()=>void;tas
   return <Work key={id+key+(current(d,key)?.id??'')+(current(d,key)?.stage??'')} d={d} c={c} name={key} onClose={onClose}/>;
 }
 function Work({c,d,name,onClose}:{c:AuditCase;d:AuditDoc;name:string;onClose:()=>void}){
-  const {refresh,open,notify}=useCabinet(),navigate=useNavigate();
+  const {refresh,open,notify,complaints}=useCabinet(),navigate=useNavigate();
   const a=current(d,name), prior=d.history[name]??[], point=d.points.find(p=>p.id===name);
   const decide=d.action?.type==='decision'&&name==='reply', appeal=name==='appeal', measures=name==='measures';
   const direct=name==='respond'&&c.source==='sva'&&d.kind==='prescription';
   const blocked=direct?undefined:measures?missingBasis(c):!mayRespond(c,d)?d:undefined;
   const expired=requestTimeout(c,d);
   const request=d.kind==='request', editable=!expired&&c.status!=='closed'&&(!a||a.stage==='draft'||(direct&&a.stage==='delivered')||(a.stage==='returned'&&!request));
+  // Возражение на отчёт заполняется прямо здесь, по той же форме, что и по кнопке «Направить возражение».
+  const report=decide&&d.kind==='report';
+  const hasDraft=report&&!!complaints?.drafts.some(x=>x.documentId===d.id);
+  const filed=report?complaints?.submitted.filter(x=>x.target.documentId===d.id).at(-1):undefined;
+  const fits=report&&!filed&&!!complaints&&(hasDraft||!!d.complaint?.available);
+  const [slot,setSlot]=useState<HTMLElement|null>(null);
   const [error,setError]=useState(''),[busy,setBusy]=useState(false);
-  const [p,setP]=useState<Packet>(()=>direct&&a?.stage==='delivered'?blank():a??{...blank(),rows:(request?d.points:point?[point]:[]).map(x=>({id:x.id,text:x.text,note:'',files:[],date:point?today():undefined}))});
+  const [p,setP]=useState<Packet>(()=>direct&&a?.stage==='delivered'?blank():a??{...blank(),choice:hasDraft?'object':undefined,rows:(request?d.points:point?[point]:[]).map(x=>({id:x.id,text:x.text,note:'',files:[],date:point?today():undefined}))});
   const patch=(part:Partial<Packet>)=>{setError('');setP({...p,...part})};
+  const objecting=report&&p.choice==='object', inForm=objecting&&fits&&editable&&!blocked;
   const row=(id:string,v:Partial<Line>)=>patch({rows:p.rows.map(r=>r.id===id?{...r,...v}:r)});
   const save=async(what:'draft'|'sign'|'send'|'review'|'reopen')=>{
     if(busy)return;
     setBusy(true);setError('');
     try{
-      await change(s=>dispatch(s,d.id,name,what,p,a?.id));
+      await change(s=>dispatch(s,d.id,name,what,objecting&&filed?{...p,text:'Возражение № '+filed.number,files:[]}:p,a?.id));
       await refresh();
       notify(what==='reopen'?'Создана новая редакция ответа':what==='review'?'Получен результат рассмотрения':what==='draft'?'Черновик сохранён':
-        what==='sign'?decide&&p.choice==='object'&&d.kind==='report'?'Создан проект возражений':'Документ подписан в учебном режиме':appeal?'Возражения направлены в АК':'Отправлено аудитору');
+        what==='sign'?'Документ подписан в учебном режиме':appeal?'Возражения направлены в АК':'Отправлено аудитору');
       if(what==='draft'||(direct&&what==='send')||(decide&&what==='sign'&&p.choice==='sign'))onClose();
-      if(decide&&what==='sign'&&p.choice==='object'&&d.kind==='report'){onClose();navigate(appealFormPath(d.kind,c.id,d.id))}
+      if(decide&&what==='sign'&&p.choice==='object'&&d.kind==='report'){onClose();if(filed)navigate('/complaints/'+filed.id)}
     }catch(e){setError((e as Error).message)}finally{setBusy(false)}
   };
   return <Dialog className="audit-dialog" onClose={onClose}>
@@ -92,7 +100,7 @@ function Work({c,d,name,onClose}:{c:AuditCase;d:AuditDoc;name:string;onClose:()=
         {expired&&<div className="audit-note">{expired}</div>}
         {prior.filter(x=>expired||x.stage!=='draft').map(x=><Summary c={c} a={x} key={x.id}/>)}
         {editable&&<>
-          {decide&&<fieldset><legend>Вариант подписания *</legend>
+          {decide&&<fieldset className="complaint-screen"><legend>Вариант подписания *</legend>
             {['sign','object'].map((value,i)=><label key={value} className="audit-option">
               <input type="radio" name="decision" value={value} checked={p.choice===value} onChange={()=>patch({choice:value})}/>
               {i?'Подписать с возражениями':'Подписать без возражений'}</label>)}
@@ -106,14 +114,17 @@ function Work({c,d,name,onClose}:{c:AuditCase;d:AuditDoc;name:string;onClose:()=
               <textarea rows={2} value={r.note} onChange={e=>row(r.id,{note:e.target.value})}/></label>
             {!r.refused&&<Upload label={c.cross?'Документы':'Документы по пункту *'} files={r.files} set={files=>row(r.id,{files})}/>}
           </fieldset>)}
-          {!request&&<>
+          {report&&fits&&<div hidden={!objecting}><SigningObjection item={{c,d}} footer={inForm?slot:null} onDone={onClose}/></div>}
+          {objecting&&filed&&<div className="audit-note">По отчёту уже подано возражение № {filed.number}. Отчёт будет подписан со ссылкой на него.</div>}
+          {objecting&&!filed&&!fits&&d.complaint?.deadline&&<div className="audit-note">Срок подачи возражения в Апелляционную комиссию истёк {dateText(d.complaint.deadline,'ru')}. Отчёт можно подписать с обоснованием.</div>}
+          {!request&&!inForm&&!(objecting&&filed)&&<>
             <label>{direct?'Текст ответа':decide?(p.choice==='object'?'Обоснование *':'Комментарий'):appeal?'Доводы по оспариваемым пунктам *':'Принятые меры *'}
               <textarea rows={4} value={p.text} onChange={e=>patch({text:e.target.value})}/></label>
             {point&&<label>Дата исполнения *<input type="date" max={today()} min={d.sentAt.slice(0,10)} value={p.rows[0]?.date??''} onChange={e=>row(point.id,{date:e.target.value})}/></label>}
             {(!decide||p.choice==='object')&&<Upload label={'Подтверждающие документы'+(point?' *':'')} files={p.files} set={files=>patch({files})}/>}
           </>}
-          <small>До 10 файлов по 8 МБ, всего до 25 МБ. Используйте только учебные материалы.</small>
-          {(decide||appeal||measures)&&<small>Учебное подписание без ЭЦП. Отправка выполняется только внутри этого стенда.</small>}
+          {!inForm&&!(objecting&&filed)&&<small>До 10 файлов по 8 МБ, всего до 25 МБ. Используйте только учебные материалы.</small>}
+          {(decide||appeal||measures)&&!inForm&&<small>Учебное подписание без ЭЦП. Отправка выполняется только внутри этого стенда.</small>}
         </>}
         {request&&c.cross&&editable&&<div className="audit-note">По встречному требованию достаточно текста или файла. Для отказа укажите обоснование.</div>}
         {a?.stage==='sent'&&<div className="audit-note">Документ направлен. При обновлении статуса стенд имитирует ответ {appeal?'Апелляционной комиссии':'аудитора'}.</div>}
@@ -125,6 +136,7 @@ function Work({c,d,name,onClose}:{c:AuditCase;d:AuditDoc;name:string;onClose:()=
       <button type="button" className="button outline" onClick={onClose}>Закрыть</button>
       {measures&&a?.stage==='signed'&&!blocked&&<button className="button outline" disabled={busy} onClick={()=>save('reopen')}>Редактировать</button>}
       {blocked?<button className="button primary" onClick={()=>open({kind:'document',id:blocked.id})}>Открыть документ</button>:
+        inForm?<div className="audit-footer-slot" ref={setSlot}/>:
         editable?<>{!decide&&<button className="button outline" disabled={busy} onClick={()=>save('draft')}>Сохранить черновик</button>}
           <button className="button primary" disabled={busy} onClick={()=>save(decide||measures||appeal?'sign':'send')}>
             {decide||measures||appeal?'Подписать':direct?'Направить в СВА':request?'Направить ответ':'Направить аудитору'}</button></>:

@@ -3,7 +3,7 @@ import {answerCommission,provision,provisionRecommendation,executionResults} fro
 import {seed,upgradeAudits,today,lookup,addLog,acknowledge,now,type State} from './domain';
 import type {Catalog,Complaints,Methods,ComplaintPayload,ComplaintDraft,SubmittedComplaint,Cabinet} from '../types';
 import {requestLang} from '../i18n';
-import {advanceAppeal,appealsOf,saveAppealDraft,submitAppeal,withAppeals} from './appeals';
+import {advanceAppeal,appealsOf,saveAppealDraft,signWithObjection,submitAppeal,withAppeals} from './appeals';
 
 const key='saq-oga-personal-demo-v1';
 // v1 had no incoming commission cases. Enrich saved cases in place, without resetting the database.
@@ -86,6 +86,10 @@ export const saveComplaintDraft=async(id:string,data:ComplaintPayload,files:Map<
 export const submitComplaint=async(id:string,data:ComplaintPayload,files:Map<string,File[]>):Promise<{complaint:SubmittedComplaint}>=>{
   const at=now();
   return {complaint:await change(s=>submitAppeal(s,id,data,files,at,today(at)))};
+};
+export const signReportWithObjection=async(id:string,data:ComplaintPayload,files:Map<string,File[]>):Promise<{complaint:SubmittedComplaint}>=>{
+  const at=now();
+  return {complaint:await change(s=>signWithObjection(s,id,data,files,at,today(at)))};
 };
 export const sendReply=async(id:string,form:FormData)=>{
   const value=(name:string)=>String(form.get(name)??'');

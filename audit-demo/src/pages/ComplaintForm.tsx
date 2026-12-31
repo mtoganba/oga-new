@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import * as api from "../api";
 import { Empty, Tag } from "../components/common";
@@ -124,7 +125,21 @@ function ComplaintFormGate({ caseId, documentId }: { caseId: string; documentId:
   return <ComplaintForm item={found} initialTarget={target} draft={entry.draft} />;
 }
 
-function ComplaintForm({ item, initialTarget, draft }: { item: Located; initialTarget: ComplaintTarget; draft?: ComplaintDraft }) {
+/** Та же форма внутри окна «Подписание документа»: одна подпись подписывает отчёт с возражениями и подаёт возражение. */
+export function SigningObjection({ item, footer, onDone }: { item: Located; footer: HTMLElement | null; onDone: () => void }) {
+  const { complaints } = useCabinet();
+  const [entry] = useState(() => {
+    const draft = complaints?.drafts.find((x) => x.documentId === item.d.id);
+    return { draft, target: draft?.target ?? targetOf(item) };
+  });
+  return entry.target && <ComplaintForm item={item} initialTarget={entry.target} draft={entry.draft} signing={{ footer, onDone }} />;
+}
+
+function ComplaintForm({ item, initialTarget, draft, signing: embedded }: {
+  item: Located; initialTarget: ComplaintTarget; draft?: ComplaintDraft;
+  /** Форма открыта в окне подписания отчёта, её кнопки стоят в нижней части окна. */
+  signing?: { footer: HTMLElement | null; onDone: () => void };
+}) {
   const { data, open, notify, refresh, lang, t } = useCabinet();
   const objection = isObjection(initialTarget);
   const k = appealWords(t.complaint, lang, initialTarget.kind);
@@ -220,7 +235,8 @@ function ComplaintForm({ item, initialTarget, draft }: { item: Located; initialT
     if (found) return reveal(found);
     setIssue(null);
     setFailure(null);
-    setSigning(true);
+    if (embedded) send("signature");
+    else setSigning(true);
   }
 
   function payload(): [ComplaintPayload, Map<string, File[]>] {
@@ -252,8 +268,9 @@ function ComplaintForm({ item, initialTarget, draft }: { item: Located; initialT
         notify(k.draftSaved);
         refresh().catch((e: Error) => notify(e.message));
       } else {
-        const { complaint } = await api.submitComplaint(documentId, body, files);
+        const { complaint } = await (embedded ? api.signReportWithObjection : api.submitComplaint)(documentId, body, files);
         await refresh().catch(() => undefined);
+        embedded?.onDone();
         navigate(`/complaints/${complaint.id}`, { replace: true });
       }
     } catch (e) {
@@ -296,10 +313,25 @@ function ComplaintForm({ item, initialTarget, draft }: { item: Located; initialT
     })),
   };
 
+  const buttons = (
+    <>
+      <button className="button outline" type="button" disabled={busy} onClick={() => send("draft")}>
+        {pending === "draft" ? k.savingDraft : k.saveDraft}
+      </button>
+      {tab === "edit" && !embedded && (
+        <button className="button outline" type="button" onClick={() => select("paper", true)}>{k.paper}</button>
+      )}
+      <button type="submit" form="complaint-form" className="button primary" disabled={busy || expired}>
+        <Icon name="send" size={16} />{pending === "signature" ? k.signing : k.signAndSubmit}
+      </button>
+    </>
+  );
+  const note = embedded ? k.signBoth : [k.submitNote, !item.d.receipt && k.receiptNote].filter(Boolean).join(" ");
+
   return (
-    <div className="complaint-page">
+    <div className={"complaint-page" + (embedded ? " complaint-embedded" : "")}>
       <div className="complaint-screen">
-        <div className="detail-top">
+        {!embedded && <><div className="detail-top">
           <Tag source={item.c.source} />
           <b>{target.caseNumber}</b>
           {revision > 0 && <span className="tag status execution"><span />{k.draft}</span>}
@@ -310,7 +342,7 @@ function ComplaintForm({ item, initialTarget, draft }: { item: Located; initialT
           <button className="button outline" type="button" onClick={() => open({ kind: "document", id: documentId })}>
             <Icon name="file" size={16} />{k.openPdf}
           </button>
-        </div>
+        </div></>}
         <dl className="facts">
           <div><dt>{k.document}</dt><dd>{k.documentNumber(target.number, target.issuedOn ? dateText(target.issuedOn, lang) : "—")}</dd></div>
           <div><dt>{k.issuer}</dt><dd>{target.issuer}</dd></div>
@@ -333,7 +365,7 @@ function ComplaintForm({ item, initialTarget, draft }: { item: Located; initialT
             aria-controls="complaint-paper-panel" onClick={() => select("paper")}>{k.paper}</button>
         </nav>
       </div>
-      <form onSubmit={startSigning} noValidate>
+      <form id="complaint-form" onSubmit={startSigning} noValidate>
         {tab === "edit" ? (
           <div id="complaint-edit-panel" role="tabpanel" aria-labelledby="complaint-tab-edit" className="complaint-screen">
             <fieldset className="complaint-fields" disabled={busy}>
@@ -420,23 +452,16 @@ function ComplaintForm({ item, initialTarget, draft }: { item: Located; initialT
           {message && <p className="form-error" id="complaint-form-error" role="alert" tabIndex={-1}>{message}</p>}
           <div className="panel-heading complaint-submit">
             <small className={"inline" + (expired ? " complaint-error" : "")} role={expired ? "status" : undefined}>
-              <Icon name="info" size={16} />{expired ? k.issues.deadline : [k.submitNote, !item.d.receipt && k.receiptNote].filter(Boolean).join(" ")}
+              <Icon name="info" size={16} />{expired ? k.issues.deadline : note}
             </small>
-            <div className="actions">
+            {!embedded && <div className="actions">
               <Link className="button outline" to={caseUrl}>{t.cancel}</Link>
-              <button className="button outline" type="button" disabled={busy} onClick={() => send("draft")}>
-                {pending === "draft" ? k.savingDraft : k.saveDraft}
-              </button>
-              {tab === "edit" && (
-                <button className="button outline" type="button" onClick={() => select("paper", true)}>{k.paper}</button>
-              )}
-              <button type="submit" className="button primary" disabled={busy || expired}>
-                <Icon name="send" size={16} />{pending === "signature" ? k.signing : k.signAndSubmit}
-              </button>
-            </div>
+              {buttons}
+            </div>}
           </div>
         </div>
       </form>
+      {embedded?.footer && createPortal(buttons, embedded.footer)}
       {signing && (
         <Dialog className="response-modal complaint-screen" onClose={() => setSigning(false)}>
           <DialogHeader title={k.signatureTitle} onClose={() => setSigning(false)} />

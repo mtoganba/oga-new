@@ -1,7 +1,7 @@
 /** Возражения на аудиторский отчёт и жалобы на предписание: сроки, пункты, черновики, подача и учебное рассмотрение.
  *  Данные остаются в браузере. Правила — «Постановка возражения на аудиторский отчёт», разделы 2–8. */
 import { dueOn, nextDay, openReview, closeReview } from './commission.ts';
-import { acknowledge, addLog, blank, current, lookup, uid, type AuditCase, type AuditDoc, type State } from './domain.ts';
+import { acknowledge, addLog, blank, current, dispatch, lookup, uid, type AuditCase, type AuditDoc, type State } from './domain.ts';
 import type {
   Cabinet, CabinetDocument, ComplaintDraft, ComplaintLang, ComplaintPayload, ComplaintPoint, ComplaintTarget, DocumentComplaint,
   FileRef, Inspection, SubmittedComplaint,
@@ -247,6 +247,15 @@ export function submitAppeal(s: State, documentId: string, input: ComplaintPaylo
     if (current(d)?.choice === 'object') linkObjection(d, appeal);
   }
   addLog(s, c, `${objection ? 'Возражение' : 'Жалоба'} № ${appeal.number} · подано в АК`, d);
+  return appeal;
+}
+
+/** Окно подписания: возражение и подпись отчёта «с возражениями» сохраняются одним действием. */
+export function signWithObjection(s: State, documentId: string, input: ComplaintPayload, picked: Map<string, File[]>, at: string, day: string): SubmittedComplaint {
+  const appeal = submitAppeal(s, documentId, input, picked, at, day);
+  const { d } = lookup(s, documentId);
+  if (current(d)?.choice !== 'object')
+    dispatch(s, documentId, 'reply', 'sign', { ...blank(), choice: 'object', text: `Возражение № ${appeal.number}` }, current(d)?.id);
   return appeal;
 }
 

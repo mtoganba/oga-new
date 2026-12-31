@@ -4,7 +4,7 @@ import type { ComplaintLang } from '../types';
 
 /** Базовый словарь написан для жалоб профконтроля. Здесь — тексты для ВГА и СВА. */
 type Words = Partial<Omit<Dict['complaint'], 'issues' | 'headings'>> & { issues?: Record<string, string>; headings?: Record<string, string> };
-type Extra = { acknowledge: string; place: string; receiptNote: string; submitted: string; expired: (date: string) => string };
+type Extra = { acknowledge: string; place: string; receiptNote: string; signBoth: string; submitted: string; expired: (date: string) => string };
 
 const common: Record<Lang, Words> = {
   ru: {
@@ -32,14 +32,14 @@ const complaint: Record<Lang, Words & Extra> = {
     submitNote: 'Учебное подписание без ЭЦП. Жалоба сохраняется только в этом браузере.',
     signatureText: 'Жалоба будет подписана от имени руководителя и передана в учебную Апелляционную комиссию. ЭЦП не используется. После подачи изменить жалобу нельзя.',
     issues: { evidence: 'Приложите документы по этому пункту.' },
-    acknowledge: '', place: '', receiptNote: '', expired: date => `Срок подачи жалобы истёк ${date}`,
+    acknowledge: '', place: '', receiptNote: '', signBoth: '', expired: date => `Срок подачи жалобы истёк ${date}`,
   },
   kk: {
     unavailableHint: 'Тексеру карточкасынан нұсқаманы ашыңыз.', submitted: 'Жолданған шағым',
     submitNote: 'ЭЦҚ-сыз оқу режимі. Шағым тек осы браузерде сақталады.',
     signatureText: 'Шағымға басшының атынан қол қойылып, ол оқу Апелляциялық комиссиясына беріледі. ЭЦҚ қолданылмайды. Берілгеннен кейін шағымды өзгерту мүмкін емес.',
     issues: { evidence: 'Осы тармақ бойынша құжаттарды тіркеңіз.' },
-    acknowledge: '', place: '', receiptNote: '', expired: date => `Шағым беру мерзімі ${date} аяқталды`,
+    acknowledge: '', place: '', receiptNote: '', signBoth: '', expired: date => `Шағым беру мерзімі ${date} аяқталды`,
   },
 };
 const objection: Record<Lang, Words & Extra> = {
@@ -50,7 +50,8 @@ const objection: Record<Lang, Words & Extra> = {
     grounds: 'Обстоятельства и доказательства', actPoints: 'Пункты отчёта', circumstances: 'Доводы',
     circumstancesHint: 'Укажите обстоятельства, на которых основаны ваши требования', attachments: 'Доказательства',
     submitNote: 'Учебное подписание без ЭЦП. Возражение сохраняется только в этом браузере.',
-    receiptNote: 'При подаче регистрируется и ознакомление с отчётом.', draftTitle: 'Черновик возражения',
+    receiptNote: 'При подаче регистрируется и ознакомление с отчётом.',
+    signBoth: 'Отчёт будет подписан с возражениями, а возражение сразу подано в Апелляционную комиссию. Изменить их после подписания нельзя. Учебное подписание без ЭЦП.', draftTitle: 'Черновик возражения',
     signAndSubmit: 'Подписать и подать возражение', signatureTitle: 'Подписание возражения', signing: 'Подписываем возражение…',
     signatureText: 'Возражение будет подписано от имени руководителя и передано в учебную Апелляционную комиссию. ЭЦП не используется. После подачи изменить возражение нельзя.',
     unavailable: 'Подача возражения недоступна', unavailableHint: 'Откройте аудиторский отчёт в карточке проверки.',
@@ -71,7 +72,8 @@ const objection: Record<Lang, Words & Extra> = {
     grounds: 'Мән-жайлар мен дәлелдемелер', actPoints: 'Есептің тармақтары', circumstances: 'Дәлелдер',
     circumstancesHint: 'Талаптарыңыз негізделетін мән-жайларды көрсетіңіз', attachments: 'Дәлелдемелер',
     submitNote: 'ЭЦҚ-сыз оқу режимі. Қарсылық тек осы браузерде сақталады.',
-    receiptNote: 'Қарсылық берілгенде есеппен танысу да тіркеледі.', draftTitle: 'Қарсылық жобасы',
+    receiptNote: 'Қарсылық берілгенде есеппен танысу да тіркеледі.',
+    signBoth: 'Есепке қарсылықтармен қол қойылып, қарсылық бірден Апелляциялық комиссияға беріледі. Қол қойылғаннан кейін оларды өзгерту мүмкін емес. ЭЦҚ-сыз оқу режимі.', draftTitle: 'Қарсылық жобасы',
     signAndSubmit: 'Қол қою және қарсылық беру', signatureTitle: 'Қарсылыққа қол қою', signing: 'Қарсылыққа қол қойылуда…',
     signatureText: 'Қарсылыққа басшының атынан қол қойылып, ол оқу Апелляциялық комиссиясына беріледі. ЭЦҚ қолданылмайды. Берілгеннен кейін қарсылықты өзгерту мүмкін емес.',
     unavailable: 'Қарсылық беру қолжетімсіз', unavailableHint: 'Тексеру карточкасынан аудиторлық есепті ашыңыз.',
@@ -96,7 +98,7 @@ export const registryWords = (base: Dict['complaint'], lang: Lang) => merge(base
 /** Тексты по виду документа: возражение на отчёт или жалоба на предписание. */
 export const appealWords = (base: Dict['complaint'], lang: Lang, kind: string): Dict['complaint'] & Extra => {
   const own = kind === 'report' ? objection[lang] : complaint[lang];
-  return { ...merge(registryWords(base, lang), own), acknowledge: own.acknowledge, place: own.place, receiptNote: own.receiptNote,
+  return { ...merge(registryWords(base, lang), own), acknowledge: own.acknowledge, place: own.place, receiptNote: own.receiptNote, signBoth: own.signBoth,
     submitted: own.submitted, expired: own.expired };
 };
 export const expiredText = (kind: string, deadline: string, lang: Lang) =>
